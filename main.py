@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 import chromadb
 from chromadb.config import Settings
+from chromadb.utils import embedding_functions
 from pyzotero import zotero
 from openai import OpenAI
 import httpx
@@ -43,18 +44,43 @@ zot = None
 if ZOTERO_API_KEY and ZOTERO_USER_ID:
     zot = zotero.Zotero(ZOTERO_USER_ID, ZOTERO_LIBRARY_TYPE, ZOTERO_API_KEY)
 
-chroma_client = chromadb.PersistentClient(path=CHROMA_PATH)
-collection = chroma_client.get_or_create_collection(
-    name="zotero_docs",
-    metadata={"hnsw:space": "cosine"}
-)
-
 openai_client = None
 if OPENAI_API_KEY:
     openai_client = OpenAI(
         api_key=OPENAI_API_KEY,
         base_url=LLM_BASE_URL if LLM_BASE_URL else None
     )
+
+openai_ef = None
+if OPENAI_API_KEY:
+    openai_ef = embedding_functions.OpenAIEmbeddingFunction(
+        api_key=OPENAI_API_KEY,
+        model_name="text-embedding-3-small"
+    )
+
+chroma_client = chromadb.PersistentClient(path=CHROMA_PATH)
+
+try:
+    collection = chroma_client.get_or_create_collection(
+        name="zotero_docs",
+        embedding_function=openai_ef,
+        metadata={"hnsw:space": "cosine"}
+    )
+except ValueError as e:
+    if "embedding function" in str(e).lower():
+        print(f"Detected embedding function conflict. Recreating collection with OpenAI embeddings...")
+        try:
+            chroma_client.delete_collection(name="zotero_docs")
+        except:
+            pass
+        collection = chroma_client.create_collection(
+            name="zotero_docs",
+            embedding_function=openai_ef,
+            metadata={"hnsw:space": "cosine"}
+        )
+        print("Collection recreated successfully with OpenAI embeddings.")
+    else:
+        raise
 
 
 class SearchResponse(BaseModel):
@@ -277,11 +303,32 @@ def ingest_items(request: IngestRequest):
                 ))
                 continue
             
+            pdf_key = pdf_attachment.get("key") if isinstance(pdf_attachment, dict) else None
+            if not pdf_key:
+                results.append(IngestResponse(
+                    item_key=item_key,
+                    status="error",
+                    chunks_indexed=0,
+                    message="PDF attachment key not found"
+                ))
+                continue
+            
             with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp_file:
                 tmp_path = tmp_file.name
-                pdf_key = pdf_attachment.get("key") if isinstance(pdf_attachment, dict) else None
-                if pdf_key:
-                    zot.dump(pdf_key, tmp_path)
+            
+            try:
+                pdf_file = zot.file(pdf_key)
+                with open(tmp_path, 'wb') as f:
+                    f.write(pdf_file)
+            except Exception as download_error:
+                results.append(IngestResponse(
+                    item_key=item_key,
+                    status="error",
+                    chunks_indexed=0,
+                    message=f"Failed to download PDF: {str(download_error)}"
+                ))
+                Path(tmp_path).unlink(missing_ok=True)
+                continue
             
             try:
                 pages = extract_text_thepipe(tmp_path)
