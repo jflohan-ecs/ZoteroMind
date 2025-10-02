@@ -291,34 +291,34 @@ def ingest_items(request: IngestRequest):
                 for c in creators_list
             ])
             year = item_data.get("date", "")[:4] if item_data.get("date") else None
+            item_type = item_data.get("itemType", "")
             
-            children = zot.children(item_key)
             pdf_attachment = None
+            pdf_key = None
             
-            for child in children:
-                if not isinstance(child, dict):
-                    continue
-                child_data = child.get("data", {})
-                if child_data.get("contentType") == "application/pdf":
-                    pdf_attachment = child
-                    break
+            if item_type == "attachment" and item_data.get("contentType") == "application/pdf":
+                pdf_attachment = item
+                pdf_key = item_key
+            else:
+                try:
+                    children = zot.children(item_key)
+                    for child in children:
+                        if not isinstance(child, dict):
+                            continue
+                        child_data = child.get("data", {})
+                        if child_data.get("contentType") == "application/pdf":
+                            pdf_attachment = child
+                            pdf_key = child.get("key")
+                            break
+                except Exception:
+                    pass
             
-            if not pdf_attachment:
+            if not pdf_attachment or not pdf_key:
                 results.append(IngestResponse(
                     item_key=item_key,
                     status="skipped",
                     chunks_indexed=0,
                     message="No PDF attachment found"
-                ))
-                continue
-            
-            pdf_key = pdf_attachment.get("key") if isinstance(pdf_attachment, dict) else None
-            if not pdf_key:
-                results.append(IngestResponse(
-                    item_key=item_key,
-                    status="error",
-                    chunks_indexed=0,
-                    message="PDF attachment key not found"
                 ))
                 continue
             
