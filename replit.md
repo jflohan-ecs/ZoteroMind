@@ -46,7 +46,7 @@ Required secrets (set in Replit Secrets):
 
 Optional secrets:
 - `ZOTERO_LIBRARY_TYPE`: "user" or "group" (default: user)
-- `THEPIPE_API_KEY`: ThePipe API for high-quality PDF extraction
+- `THEPIPE_API_KEY`: ThePipe API for high-quality PDF extraction (configured)
 - `LLM_BASE_URL`: Custom LLM endpoint (e.g., OpenRouter)
 - `LLM_MODEL`: Model name (default: gpt-4o-mini)
 - `CHROMA_PATH`: Vector store path (default: ./storage/chroma)
