@@ -177,11 +177,20 @@ def search_library(
             
             tags_list = [t.get("tag") for t in data.get("tags", [])]
             
-            children = zot.children(item_key) if item_key else []
-            has_pdf = any(
-                isinstance(child, dict) and child.get("data", {}).get("contentType") == "application/pdf"
-                for child in children
-            )
+            item_type = data.get("itemType", "")
+            has_pdf = False
+            
+            if item_type == "attachment" and data.get("contentType") == "application/pdf":
+                has_pdf = True
+            elif item_type not in ["attachment", "note"] and item_key:
+                try:
+                    children = zot.children(item_key)
+                    has_pdf = any(
+                        isinstance(child, dict) and child.get("data", {}).get("contentType") == "application/pdf"
+                        for child in children
+                    )
+                except Exception:
+                    has_pdf = False
             
             year = data.get("date", "")[:4] if data.get("date") else None
             
@@ -193,7 +202,7 @@ def search_library(
                 title=data.get("title", "Untitled"),
                 creators=creators_str,
                 year=year,
-                item_type=data.get("itemType", ""),
+                item_type=item_type,
                 tags=tags_list,
                 has_pdf=has_pdf,
                 zotero_web_url=f"https://www.zotero.org/{ZOTERO_LIBRARY_TYPE}s/{ZOTERO_USER_ID}/items/{item_key}",
