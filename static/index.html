@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Zotero LLM Assistant</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: #f5f5f5;
+            padding: 20px;
+        }
+        
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+        
+        h1 {
+            text-align: center;
+            color: #333;
+            margin-bottom: 30px;
+        }
+        
+        .panels {
+            display: grid;
+            grid-template-columns: 1fr 1fr 1fr;
+            gap: 20px;
+        }
+        
+        .panel {
+            background: white;
+            border-radius: 8px;
+            padding: 20px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        
+        .panel h2 {
+            color: #444;
+            margin-bottom: 15px;
+            font-size: 18px;
+            border-bottom: 2px solid #e0e0e0;
+            padding-bottom: 10px;
+        }
+        
+        .search-form {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            margin-bottom: 15px;
+        }
+        
+        input[type="text"], select {
+            padding: 8px 12px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font-size: 14px;
+        }
+        
+        button {
+            padding: 10px 15px;
+            background: #007bff;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+            transition: background 0.2s;
+        }
+        
+        button:hover {
+            background: #0056b3;
+        }
+        
+        button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+        
+        .results {
+            max-height: 500px;
+            overflow-y: auto;
+        }
+        
+        .item {
+            padding: 12px;
+            margin: 8px 0;
+            border: 1px solid #e0e0e0;
+            border-radius: 4px;
+            background: #fafafa;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        
+        .item:hover {
+            background: #f0f0f0;
+            border-color: #007bff;
+        }
+        
+        .item.selected {
+            background: #e3f2fd;
+            border-color: #007bff;
+        }
+        
+        .item-title {
+            font-weight: 600;
+            color: #333;
+            margin-bottom: 4px;
+        }
+        
+        .item-meta {
+            font-size: 12px;
+            color: #666;
+        }
+        
+        .badge {
+            display: inline-block;
+            padding: 2px 6px;
+            background: #28a745;
+            color: white;
+            border-radius: 3px;
+            font-size: 11px;
+            margin-left: 8px;
+        }
+        
+        .chat-container {
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+        
+        textarea {
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font-size: 14px;
+            font-family: inherit;
+            resize: vertical;
+            min-height: 80px;
+        }
+        
+        .answer-box {
+            padding: 15px;
+            background: #f9f9f9;
+            border-radius: 4px;
+            border-left: 3px solid #007bff;
+            max-height: 400px;
+            overflow-y: auto;
+        }
+        
+        .citations {
+            margin-top: 15px;
+            padding-top: 15px;
+            border-top: 1px solid #ddd;
+        }
+        
+        .citation {
+            padding: 8px;
+            margin: 5px 0;
+            background: white;
+            border-radius: 4px;
+            font-size: 13px;
+        }
+        
+        .citation a {
+            color: #007bff;
+            text-decoration: none;
+            margin-left: 10px;
+        }
+        
+        .citation a:hover {
+            text-decoration: underline;
+        }
+        
+        .status {
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 4px;
+            font-size: 13px;
+        }
+        
+        .status.success {
+            background: #d4edda;
+            color: #155724;
+        }
+        
+        .status.error {
+            background: #f8d7da;
+            color: #721c24;
+        }
+        
+        .status.info {
+            background: #d1ecf1;
+            color: #0c5460;
+        }
+        
+        .loading {
+            text-align: center;
+            padding: 20px;
+            color: #666;
+        }
+        
+        @media (max-width: 1200px) {
+            .panels {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Zotero LLM Assistant</h1>
+        
+        <div class="panels">
+            <div class="panel">
+                <h2>Library Search</h2>
+                <div class="search-form">
+                    <input type="text" id="searchQuery" placeholder="Search query (e.g., author name, keyword)">
+                    <input type="text" id="searchTag" placeholder="Tag (optional)">
+                    <select id="itemType">
+                        <option value="">All types</option>
+                        <option value="journalArticle">Journal Article</option>
+                        <option value="book">Book</option>
+                        <option value="bookSection">Book Section</option>
+                        <option value="conferencePaper">Conference Paper</option>
+                    </select>
+                    <select id="qmode">
+                        <option value="everything">Search everything</option>
+                        <option value="titleCreatorYear">Title/Creator/Year only</option>
+                    </select>
+                    <button onclick="searchLibrary()">Search</button>
+                </div>
+                <div id="searchResults" class="results"></div>
+            </div>
+            
+            <div class="panel">
+                <h2>Selected for Ingestion</h2>
+                <div id="selectedItems" class="results">
+                    <p style="color: #999; text-align: center; padding: 20px;">
+                        Click items from search results to select them for ingestion
+                    </p>
+                </div>
+                <button onclick="ingestSelected()" id="ingestBtn" disabled style="margin-top: 10px; width: 100%;">
+                    Ingest Selected PDFs
+                </button>
+                <div id="ingestStatus"></div>
+            </div>
+            
+            <div class="panel">
+                <h2>Chat with Documents</h2>
+                <div class="chat-container">
+                    <textarea id="question" placeholder="Ask a question about your ingested documents..."></textarea>
+                    <button onclick="askQuestion()">Ask Question</button>
+                    <div id="answer" class="answer-box" style="display: none;">
+                        <div id="answerText"></div>
+                        <div id="citations" class="citations"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <script>
+        let selectedItems = new Map();
+        
+        async function searchLibrary() {
+            const query = document.getElementById('searchQuery').value;
+            const tag = document.getElementById('searchTag').value;
+            const itemType = document.getElementById('itemType').value;
+            const qmode = document.getElementById('qmode').value;
+            
+            if (!query) {
+                alert('Please enter a search query');
+                return;
+            }
+            
+            const resultsDiv = document.getElementById('searchResults');
+            resultsDiv.innerHTML = '<div class="loading">Searching...</div>';
+            
+            try {
+                let url = `/search?q=${encodeURIComponent(query)}&qmode=${qmode}`;
+                if (tag) url += `&tag=${encodeURIComponent(tag)}`;
+                if (itemType) url += `&itemType=${itemType}`;
+                
+                const response = await fetch(url);
+                const items = await response.json();
+                
+                if (items.length === 0) {
+                    resultsDiv.innerHTML = '<p style="color: #999; padding: 20px; text-align: center;">No results found</p>';
+                    return;
+                }
+                
+                resultsDiv.innerHTML = items.map(item => `
+                    <div class="item ${selectedItems.has(item.item_key) ? 'selected' : ''}" 
+                         onclick="toggleItem('${item.item_key}', ${JSON.stringify(item).replace(/"/g, '&quot;')})">
+                        <div class="item-title">
+                            ${item.title}
+                            ${item.has_pdf ? '<span class="badge">PDF</span>' : ''}
+                        </div>
+                        <div class="item-meta">
+                            ${item.creators} ${item.year ? '(' + item.year + ')' : ''}
+                        </div>
+                        <div class="item-meta">
+                            ${item.item_type} • ${item.tags.join(', ')}
+                        </div>
+                    </div>
+                `).join('');
+            } catch (error) {
+                resultsDiv.innerHTML = `<div class="status error">Error: ${error.message}</div>`;
+            }
+        }
+        
+        function toggleItem(key, item) {
+            if (selectedItems.has(key)) {
+                selectedItems.delete(key);
+            } else {
+                selectedItems.set(key, item);
+            }
+            updateSelectedDisplay();
+        }
+        
+        function updateSelectedDisplay() {
+            const selectedDiv = document.getElementById('selectedItems');
+            const ingestBtn = document.getElementById('ingestBtn');
+            
+            if (selectedItems.size === 0) {
+                selectedDiv.innerHTML = '<p style="color: #999; text-align: center; padding: 20px;">Click items from search results to select them for ingestion</p>';
+                ingestBtn.disabled = true;
+            } else {
+                selectedDiv.innerHTML = Array.from(selectedItems.values()).map(item => `
+                    <div class="item selected" onclick="toggleItem('${item.item_key}', ${JSON.stringify(item).replace(/"/g, '&quot;')})">
+                        <div class="item-title">
+                            ${item.title}
+                            ${item.has_pdf ? '<span class="badge">PDF</span>' : ''}
+                        </div>
+                        <div class="item-meta">
+                            ${item.creators} ${item.year ? '(' + item.year + ')' : ''}
+                        </div>
+                    </div>
+                `).join('');
+                ingestBtn.disabled = false;
+            }
+            
+            document.querySelectorAll('#searchResults .item').forEach(el => {
+                const key = el.onclick.toString().match(/'([^']+)'/)[1];
+                if (selectedItems.has(key)) {
+                    el.classList.add('selected');
+                } else {
+                    el.classList.remove('selected');
+                }
+            });
+        }
+        
+        async function ingestSelected() {
+            const keys = Array.from(selectedItems.keys());
+            const statusDiv = document.getElementById('ingestStatus');
+            const ingestBtn = document.getElementById('ingestBtn');
+            
+            ingestBtn.disabled = true;
+            statusDiv.innerHTML = '<div class="status info">Ingesting PDFs... This may take a while.</div>';
+            
+            try {
+                const response = await fetch('/ingest', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({item_keys: keys})
+                });
+                
+                const results = await response.json();
+                
+                let html = '<div style="margin-top: 10px;">';
+                results.forEach(r => {
+                    const statusClass = r.status === 'success' ? 'success' : (r.status === 'skipped' ? 'info' : 'error');
+                    html += `<div class="status ${statusClass}">
+                        <strong>${selectedItems.get(r.item_key)?.title || r.item_key}</strong><br>
+                        Status: ${r.status} • Chunks: ${r.chunks_indexed}
+                        ${r.message ? '<br>' + r.message : ''}
+                    </div>`;
+                });
+                html += '</div>';
+                
+                statusDiv.innerHTML = html;
+            } catch (error) {
+                statusDiv.innerHTML = `<div class="status error">Error: ${error.message}</div>`;
+            } finally {
+                ingestBtn.disabled = false;
+            }
+        }
+        
+        async function askQuestion() {
+            const question = document.getElementById('question').value;
+            const answerDiv = document.getElementById('answer');
+            const answerText = document.getElementById('answerText');
+            const citationsDiv = document.getElementById('citations');
+            
+            if (!question) {
+                alert('Please enter a question');
+                return;
+            }
+            
+            answerDiv.style.display = 'block';
+            answerText.innerHTML = '<div class="loading">Thinking...</div>';
+            citationsDiv.innerHTML = '';
+            
+            try {
+                const response = await fetch('/chat', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({question, n_results: 5})
+                });
+                
+                const data = await response.json();
+                
+                answerText.innerHTML = `<strong>Answer:</strong><br>${data.answer.replace(/\n/g, '<br>')}`;
+                
+                if (data.citations.length > 0) {
+                    citationsDiv.innerHTML = '<strong>Citations:</strong>' + 
+                        data.citations.map(c => `
+                            <div class="citation">
+                                ${c.title} ${c.year ? '(' + c.year + ')' : ''}, p. ${c.page}
+                                <a href="${c.zotero_select_link}" target="_blank">Open in Zotero</a>
+                                <a href="${c.zotero_web_url}" target="_blank">View Online</a>
+                            </div>
+                        `).join('');
+                }
+            } catch (error) {
+                answerText.innerHTML = `<div class="status error">Error: ${error.message}</div>`;
+            }
+        }
+        
+        document.getElementById('searchQuery').addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') searchLibrary();
+        });
+        
+        document.getElementById('question').addEventListener('keypress', (e) => {
+            if (e.key === 'Enter' && e.ctrlKey) askQuestion();
+        });
+    </script>
+</body>
+</html>
