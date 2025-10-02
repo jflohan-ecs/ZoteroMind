@@ -108,7 +108,7 @@ class IngestResponse(BaseModel):
 
 class ChatRequest(BaseModel):
     question: str
-    n_results: int = 5
+    n_results: int = 12
 
 
 class Citation(BaseModel):
@@ -410,14 +410,18 @@ def chat_with_documents(request: ChatRequest):
     """
     Answer questions using retrieved document chunks from Chroma.
     Returns answer with page-level citations.
+    Uses diversity-aware retrieval to ensure multiple documents are consulted.
     """
     if not openai_client:
         raise HTTPException(status_code=503, detail="OpenAI not configured.")
     
     try:
+        initial_n = max(request.n_results * 3, 20)
+        
         results = collection.query(
             query_texts=[request.question],
-            n_results=request.n_results
+            n_results=initial_n,
+            include=["documents", "metadatas", "distances"]
         )
         
         if not results or not results.get("documents") or not results["documents"][0]:
@@ -426,17 +430,66 @@ def chat_with_documents(request: ChatRequest):
                 citations=[]
             )
         
-        context_parts = []
-        citations_map = {}
-        
-        for doc, metadata in zip(results["documents"][0], results["metadatas"][0]):
-            page = metadata.get("page", "")
-            title = metadata.get("title", "")
-            context_parts.append(f"[{title}, p. {page}]\n{doc}\n")
-            
+        docs_by_item = {}
+        for doc, metadata, distance in zip(
+            results["documents"][0], 
+            results["metadatas"][0],
+            results.get("distances", [[]])[0] or [0] * len(results["documents"][0])
+        ):
             item_key = metadata.get("item_key")
             if item_key:
-                citations_map[item_key] = metadata
+                if item_key not in docs_by_item:
+                    docs_by_item[item_key] = []
+                docs_by_item[item_key].append({
+                    "doc": doc,
+                    "metadata": metadata,
+                    "distance": distance
+                })
+        
+        chunks_per_doc = 2
+        min_docs = min(3, len(docs_by_item), max(1, request.n_results // 2))
+        
+        doc_chunk_queues = []
+        for item_key, chunks in sorted(docs_by_item.items(), key=lambda x: min(c["distance"] for c in x[1])):
+            sorted_chunks = sorted(chunks, key=lambda x: x["distance"])[:chunks_per_doc]
+            doc_chunk_queues.append((item_key, sorted_chunks))
+        
+        selected_chunks = []
+        round_idx = 0
+        while len(selected_chunks) < request.n_results and doc_chunk_queues:
+            docs_with_chunks = [
+                (doc_id, chunks) for doc_id, chunks in doc_chunk_queues 
+                if round_idx < len(chunks)
+            ]
+            if not docs_with_chunks:
+                break
+            
+            for doc_id, chunks in docs_with_chunks[:min_docs]:
+                if len(selected_chunks) >= request.n_results:
+                    break
+                selected_chunks.append(chunks[round_idx])
+            
+            round_idx += 1
+        
+        context_parts = []
+        citations_data = {}
+        
+        for chunk_info in selected_chunks:
+            metadata = chunk_info["metadata"]
+            doc = chunk_info["doc"]
+            page = metadata.get("page", "")
+            title = metadata.get("title", "")
+            item_key = metadata.get("item_key")
+            
+            context_parts.append(f"[{title}, p. {page}]\n{doc}\n")
+            
+            if item_key:
+                if item_key not in citations_data:
+                    citations_data[item_key] = {
+                        "metadata": metadata,
+                        "pages": set()
+                    }
+                citations_data[item_key]["pages"].add(page)
         
         context = "\n\n".join(context_parts)
         
@@ -457,16 +510,18 @@ Be precise and quote minimally."""
         
         answer = response.choices[0].message.content or "No answer generated."
         
-        citations = [
-            Citation(
-                title=meta.get("title", ""),
-                year=meta.get("year"),
-                page=meta.get("page"),
-                zotero_select_link=meta.get("zotero_select_link", ""),
-                zotero_web_url=meta.get("zotero_web_url", "")
-            )
-            for meta in citations_map.values()
-        ]
+        citations = []
+        for item_key, data in citations_data.items():
+            meta = data["metadata"]
+            pages = sorted(data["pages"])
+            for page in pages:
+                citations.append(Citation(
+                    title=meta.get("title", ""),
+                    year=meta.get("year"),
+                    page=page,
+                    zotero_select_link=meta.get("zotero_select_link", ""),
+                    zotero_web_url=meta.get("zotero_web_url", "")
+                ))
         
         return ChatResponse(answer=answer, citations=citations)
     
