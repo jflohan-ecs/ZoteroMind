@@ -10,6 +10,11 @@ A FastAPI application that enables AI-powered search and question-answering over
 - Configured Chroma persistent vector storage for embeddings
 - Added PyPDF2 fallback extraction with optional ThePipe API support
 - Set up OpenAI integration for embeddings and chat completions
+- **Improved multi-document retrieval**: Implemented diversity-aware round-robin retrieval algorithm
+  - Retrieves from multiple documents (up to 3) instead of single source
+  - Round-robin interleaving prevents any document from dominating results
+  - Adaptive min_docs calculation based on n_results
+  - Increased default n_results from 5 to 12 for better coverage
 
 ## Project Architecture
 
