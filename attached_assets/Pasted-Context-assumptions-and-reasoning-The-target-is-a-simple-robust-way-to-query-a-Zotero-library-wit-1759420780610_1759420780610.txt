@@ -1,0 +1,160 @@
+Context, assumptions, and reasoning
+The target is a simple, robust way to query a Zotero library with an LLM. Two capabilities are needed. Discovery over the library’s metadata using the Zotero Web API, and deeper question-answering over full paper text for selected items. The former is best handled by a ready-made LangChain retriever that wraps Zotero’s API. The latter benefits from a purpose-built ingestion pipeline: fetch attachments with PyZotero, extract high-quality text with ThePipe, and index chunks in a persistent vector store such as Chroma. Replit is preferred only as a thin front end and simple API host; the design below keeps the Replit surface very small. References are included for each component.
+Zotero Web API basics and search syntax, PyZotero client, LangChain StructuredTool, ThePipe extract API, Chroma persistent client, OpenRouter and OpenAI chat APIs.
+[https://www.zotero.org/support/dev/web_api/v3/basics](https://www.zotero.org/support/dev/web_api/v3/basics) • [https://pyzotero.readthedocs.io](https://pyzotero.readthedocs.io) • [https://pypi.org/project/langchain-zotero-retriever](https://pypi.org/project/langchain-zotero-retriever) • [https://python.langchain.com/api_reference/core/tools/langchain_core.tools.structured.StructuredTool.html](https://python.langchain.com/api_reference/core/tools/langchain_core.tools.structured.StructuredTool.html) • [https://thepi.pe/docs-python/extract](https://thepi.pe/docs-python/extract) • [https://thepi.pe](https://thepi.pe) • [https://docs.trychroma.com/docs/run-chroma/persistent-client](https://docs.trychroma.com/docs/run-chroma/persistent-client) • [https://cookbook.chromadb.dev/core/clients](https://cookbook.chromadb.dev/core/clients) • [https://openrouter.ai/docs/api-reference/chat-completion](https://openrouter.ai/docs/api-reference/chat-completion) • [https://platform.openai.com/docs/api-reference/chat](https://platform.openai.com/docs/api-reference/chat)
+
+Problem statement
+Enable fast, accurate answers to questions about items in a personal or group Zotero library, with page-level citations back to source PDFs, while keeping setup and day-to-day use simple.
+
+Scope and non-functional requirements
+
+1. Single-user to start; personal library, with option for group libraries later.
+2. Read-only access to Zotero; no writes back to the library.
+3. Privacy first: API keys in environment variables; PDFs only leave the machine if using ThePipe cloud.
+4. Persisted index so ingestion is not repeated.
+5. Minimal UI: one page with three actions.
+6. Deterministic answers with page citations; low hallucination risk.
+7. Deployment target: Replit for MVP, portable to Docker later.
+
+Solution overview
+Hybrid approach.
+
+1. Discovery: use the LangChain Zotero retriever to search by author, title, year, tags, and itemType using Zotero’s own search semantics. This is fast and cheap.
+2. Targeted ingestion: for documents likely to be queried deeply, fetch attachments via PyZotero, extract clean text with ThePipe’s AI extraction and section-aware or semantic chunking, and index into a Chroma PersistentClient.
+3. Question answering: vector search top-k chunks from Chroma, then call the LLM (OpenRouter or OpenAI) with a strict prompt that forces citation of retrieved context only.
+   Docs: Zotero API, PyZotero, ThePipe, Chroma, OpenRouter/OpenAI.
+   [https://www.zotero.org/support/dev/web_api/v3/basics](https://www.zotero.org/support/dev/web_api/v3/basics) • [https://pyzotero.readthedocs.io](https://pyzotero.readthedocs.io) • [https://thepi.pe/docs-python/extract](https://thepi.pe/docs-python/extract) • [https://docs.trychroma.com/docs/run-chroma/persistent-client](https://docs.trychroma.com/docs/run-chroma/persistent-client) • [https://openrouter.ai/docs/api-reference/chat-completion](https://openrouter.ai/docs/api-reference/chat-completion) • [https://platform.openai.com/docs/api-reference/chat](https://platform.openai.com/docs/api-reference/chat)
+
+High-level architecture
+Components
+
+1. Front end (Replit, simple React or a single HTML page)
+   − Panels: Library Search, Selected for Ingestion, Chat.
+2. Backend API (FastAPI recommended)
+   − Search endpoint wraps the LangChain Zotero retriever.
+   − Ingest endpoint fetches PDFs with PyZotero and runs ThePipe extraction, then writes to Chroma.
+   − Chat endpoint queries Chroma and calls the LLM with retrieved context.
+3. Storage
+   − Chroma PersistentClient on a local directory for durability.
+4. LLM provider
+   − OpenRouter or OpenAI, temperature 0.1–0.2, explicit “answer only from context” instruction.
+
+Data flow
+
+1. User searches library → backend calls Zotero retriever → returns candidate items with flags indicating available PDFs.
+2. User ticks items to ingest → backend downloads PDFs with PyZotero → ThePipe extracts text to sections/pages → chunks indexed in Chroma with rich metadata.
+3. User asks a question → backend queries Chroma → composes context with page identifiers and Zotero links → calls LLM → returns answer plus citations and “open in Zotero” links.
+
+API design (FastAPI)
+
+1. GET /health
+2. GET /search
+   − Query params: q, itemType, tag, qmode, since, library_id, library_type
+   − Returns: list of item cards: itemKey, title, creators, year, tags, has_pdf, collections
+3. POST /ingest
+   − Body: list of itemKeys, library_id, library_type
+   − Returns: per-item status and counts of pages/chunks indexed
+4. POST /chat
+   − Body: question, n_results (default 5)
+   − Returns: answer text, citations [{title, year, page, zotero_select_link, web_url}]
+
+Environment variables
+ZOTERO_API_KEY, ZOTERO_USER_ID, ZOTERO_LIBRARY_TYPE=user|group, OPENROUTER_API_KEY or OPENAI_API_KEY, THEPIPE_API_KEY, CHROMA_PATH=./chroma.
+Zotero and PyZotero docs; Replit secrets manager stores these as env vars.
+[https://pyzotero.readthedocs.io](https://pyzotero.readthedocs.io) • [https://www.zotero.org/support/dev/web_api/v3/basics](https://www.zotero.org/support/dev/web_api/v3/basics) • [https://openrouter.ai/docs/api-reference/overview](https://openrouter.ai/docs/api-reference/overview) • [https://platform.openai.com/docs/api-reference/chat](https://platform.openai.com/docs/api-reference/chat) • [https://docs.replit.com/replit-workspace/workspace-features/secrets](https://docs.replit.com/replit-workspace/workspace-features/secrets)
+
+Metadata schema for Chroma
+Store enough to filter, cite, and trace back to Zotero.
+
+| Key                | Example                                              | Purpose                          |
+| ------------------ | ---------------------------------------------------- | -------------------------------- |
+| item_key           | ABC12345                                             | Zotero item identifier           |
+| library_id         | 2319375                                              | Supports user or group libraries |
+| library_type       | user or group                                        | Zotero routing                   |
+| title              | Paper title                                          | Display and cite                 |
+| creators           | Finnerty, L.; etc.                                   | Display and faculty searches     |
+| year               | 2024                                                 | Filtering and display            |
+| item_type          | journalArticle                                       | Filtering                        |
+| tags               | ["Lean Construction"]                                | Filtering and discovery          |
+| collections        | ["Papers"]                                           | Optional filter                  |
+| doc_version        | 1 or Zotero v                                        | Cache invalidation               |
+| page               | 6                                                    | Citation                         |
+| section            | Methods                                              | Better chunk titles              |
+| source_path        | pdfs/…/file.pdf                                      | Local trace                      |
+| zotero_web_url     | [https://www.zotero.org/…](https://www.zotero.org/…) | Open in web                      |
+| zotero_select_link | zotero://select/library/items/ABC12345               | Open in desktop app              |
+
+Chunking strategy
+Prefer section-aware or semantic chunking for long documents so sentences are not split across page breaks. Page-only chunking is acceptable for a minimal first pass but will degrade retrieval on cross-page ideas. ThePipe supports AI extraction and section-aware chunking.
+[https://thepi.pe/docs-python/extract](https://thepi.pe/docs-python/extract) • [https://thepi.pe](https://thepi.pe)
+
+Answer prompt template
+System:
+“You are a careful research assistant. Use only the provided context. Quote minimally and always include page-level citations as [Title, Year, p. X]. If the answer is not fully supported by the context, say so and ask for ingestion of the relevant item.”
+User:
+“Context:
+{joined_top_k_chunks}
+Question: {question}”
+Models and temperature per API references.
+[https://openrouter.ai/docs/api-reference/chat-completion](https://openrouter.ai/docs/api-reference/chat-completion) • [https://platform.openai.com/docs/api-reference/chat](https://platform.openai.com/docs/api-reference/chat)
+
+Directory layout
+repo/
+− api/
+− main.py (FastAPI app)
+− deps/clients.py (PyZotero, Chroma, LLM clients)
+− routes/search.py, ingest.py, chat.py
+− rag/
+− extract.py (ThePipe calls)
+− chunking.py
+− index.py (Chroma add/query)
+− web/
+− index.html or React app
+− storage/
+− chroma/
+− .env.example
+
+Minimal success criteria
+
+1. Search returns correct Zotero items for a known author and tag, within one second for small libraries.
+2. Ingest of a single PDF produces section-labelled chunks with page numbers in metadata; visible in Chroma.
+3. Chat answers a straightforward factual question with at least two citations containing page numbers and working zotero:// links.
+4. All secrets reside only in environment variables.
+
+Testing approach
+
+1. Unit tests: PyZotero search wrappers, extraction stub, Chroma indexing and querying, and prompt assembly.
+2. Integration tests: run a known PDF through ingest then ask a fixed question and assert presence of expected citation substrings.
+3. Manual tests: toggle between qmode=everything and qmode=titleCreatorYear to verify search behaviour.
+   Docs: Zotero search syntax, Chroma clients.
+   [https://www.zotero.org/support/dev/web_api/v3/basics](https://www.zotero.org/support/dev/web_api/v3/basics) • [https://cookbook.chromadb.dev/core/clients](https://cookbook.chromadb.dev/core/clients)
+
+Operational considerations and risks
+
+1. Extraction cost and speed: AI extraction is slower and may incur usage fees if not self-hosting ThePipe; consider a “quick OCR” fallback for large batches.
+2. Attachment variability: some Zotero items lack PDFs; UI should show “no attachment found”.
+3. Data updates: use Zotero library versioning or a last-ingested stamp to re-ingest only changed items.
+4. Replit persistence: point Chroma PersistentClient at a directory under the project and back up periodically; for growth, switch to a Docker deployment.
+   Chroma and Replit docs.
+   [https://docs.trychroma.com/docs/run-chroma/persistent-client](https://docs.trychroma.com/docs/run-chroma/persistent-client) • [https://cookbook.chromadb.dev/core/clients](https://cookbook.chromadb.dev/core/clients)
+
+Backlog, in order
+
+1. Wrap Zotero search as a tool and expose GET /search.
+2. Implement POST /ingest for a single itemKey; confirm end-to-end on one PDF.
+3. Implement POST /chat with top-k retrieval and deterministic LLM call.
+4. Add list selection in the UI and a simple status panel during ingestion.
+5. Add filters: itemType, tag, year range.
+6. Add re-ingest logic based on Zotero item version.
+7. Add semantic reranking on retrieved chunks, if needed.
+
+Concrete next steps to lock the design
+
+1. Confirm environment variable names as listed above and the default library scope: personal library first, group libraries later.
+2. Adopt the API contracts exactly as specified.
+3. Use ThePipe’s section-aware extraction for v1; page-only is a fallback.
+4. Set top-k=5 for retrieval, chunk size 500–1,000 tokens with 10–15 percent overlap, and temperature 0.2.
+
+If helpful, the next message can provide exact FastAPI route stubs, the Pydantic models for request and response payloads, and the minimal client initialisers for PyZotero, Chroma PersistentClient, and OpenRouter/OpenAI, ready to paste.
+References: Zotero API basics, PyZotero docs, LangChain tool wrapper, ThePipe extraction, Chroma persistent client, OpenRouter/OpenAI chat APIs.
+[https://www.zotero.org/support/dev/web_api/v3/basics](https://www.zotero.org/support/dev/web_api/v3/basics) • [https://pyzotero.readthedocs.io](https://pyzotero.readthedocs.io) • [https://pypi.org/project/langchain-zotero-retriever](https://pypi.org/project/langchain-zotero-retriever) • [https://python.langchain.com/api_reference/core/tools/langchain_core.tools.structured.StructuredTool.html](https://python.langchain.com/api_reference/core/tools/langchain_core.tools.structured.StructuredTool.html) • [https://thepi.pe/docs-python/extract](https://thepi.pe/docs-python/extract) • [https://thepi.pe](https://thepi.pe) • [https://docs.trychroma.com/docs/run-chroma/persistent-client](https://docs.trychroma.com/docs/run-chroma/persistent-client) • [https://cookbook.chromadb.dev/core/clients](https://cookbook.chromadb.dev/core/clients) • [https://openrouter.ai/docs/api-reference/chat-completion](https://openrouter.ai/docs/api-reference/chat-completion) • [https://platform.openai.com/docs/api-reference/chat](https://platform.openai.com/docs/api-reference/chat)

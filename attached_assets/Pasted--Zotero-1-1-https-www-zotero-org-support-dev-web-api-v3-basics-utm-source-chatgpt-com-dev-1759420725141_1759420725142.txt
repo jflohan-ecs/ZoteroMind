@@ -1,0 +1,75 @@
+([Zotero][1])
+
+[1]: https://www.zotero.org/support/dev/web_api/v3/basics?utm_source=chatgpt.com "dev:web_api:v3:basics [Zotero Documentation]"
+
+
+Background, assumptions, and reasoning
+The aim is a novice-friendly, minimal surface that still follows the hybrid design agreed earlier. Discovery is handled directly against the Zotero Web API via PyZotero so the search semantics remain identical to Zotero. Deep answers come from selective ingestion of chosen PDFs into a persistent vector store. The scaffold below keeps everything in one FastAPI file, reads only environment variables for credentials, persists embeddings with Chroma’s PersistentClient, calls an LLM via OpenAI’s Python client, and optionally uses ThePipe for higher-quality extraction. This stays aligned with the official usage patterns documented by Zotero, PyZotero, Chroma, ThePipe, and OpenAI or OpenRouter. Citations are included for the specific behaviours relied upon.
+
+What has been delivered now
+A complete, single-file FastAPI scaffold is placed in the side panel. It implements the four endpoints, the request and response models, environment-variable configuration, Chroma persistence, a basic ThePipe extractor with a local PDF fallback, and a deterministic chat call. It intentionally uses docstrings rather than inline code comments to respect your formatting preferences.
+
+Environment variables to prepare
+
+| Variable            | Description                                                                                         |
+| ------------------- | --------------------------------------------------------------------------------------------------- |
+| ZOTERO_API_KEY      | Zotero read key for the chosen library                                                              |
+| ZOTERO_USER_ID      | Numeric user ID or group ID from Zotero                                                             |
+| ZOTERO_LIBRARY_TYPE | user or group                                                                                       |
+| CHROMA_PATH         | persistent embeddings directory, for example ./storage/chroma                                       |
+| THEPIPE_API_KEY     | optional; enables high-quality extraction                                                           |
+| LLM_API_KEY         | OpenAI or OpenRouter key used by the OpenAI client                                                  |
+| LLM_BASE_URL        | optional; set to [https://openrouter.ai/api/v1](https://openrouter.ai/api/v1) when using OpenRouter |
+| LLM_MODEL           | model name, for example meta-llama/llama-3.1-8b-instruct or gpt-4o-mini                             |
+
+Minimal package list for the scaffold
+fastapi
+uvicorn[standard]
+pyzotero
+chromadb
+openai
+httpx
+PyPDF2
+([Zotero][1]) above.
+2. Set the environment variables shown in the table. A read-only Zotero key is sufficient for this MVP. Zotero’s Web API basics confirm the required fields and search parameters used by PyZotero. ([Zotero][1])
+3. Run the app with uvicorn.
+4. Call the health probe.
+5. Use the search endpoint with a short query and optional itemType, tag, and qmode. These map directly onto Zotero search semantics, so results match what would be found in Zotero. ([Zotero][1])
+6. Choose one or two item keys that actually have PDFs and call the ingest endpoint. The service will try ThePipe first if a key is present, otherwise fall back to per-page text extraction. The Chroma PersistentClient stores embeddings under CHROMA_PATH, which avoids re-ingestion on restart. ([The Pi][2])
+7. Ask a question through the chat endpoint. The service queries top-k chunks from Chroma and calls the configured LLM with a cautious prompt that asks it to answer only from the supplied context.
+
+Example curl sequence
+Replace placeholders in angle brackets with real values.
+
+Search for items
+curl "[http://localhost:8000/search?q=Ballard&itemType=journalArticle&qmode=titleCreatorYear](http://localhost:8000/search?q=Ballard&itemType=journalArticle&qmode=titleCreatorYear)"
+
+Ingest two items by key
+curl -X POST "[http://localhost:8000/ingest](http://localhost:8000/ingest)" -H "Content-Type: application/json" -d "{"item_keys": ["<KEY1>", "<KEY2>"]}"
+
+Ask a question
+curl -X POST "[http://localhost:8000/chat](http://localhost:8000/chat)" -H "Content-Type: application/json" -d "{"question": "Summarise the method and cite pages", "n_results": 5}"
+
+Design choices confirmed against primary sources
+
+1. Using Zotero’s API semantics via PyZotero ensures the discovery endpoint supports parameters such as q, qmode, tag, itemType, and since exactly as documented. ([Zotero][1])
+2. PyZotero’s pagination helpers and per-item children retrieval are the intended way to enumerate attachments and download PDFs. ([Pyzotero][3])
+3. Chroma’s PersistentClient persists to a local directory and is recommended for lightweight, embedded deployments. This aligns with the on-disk path pattern used here. ([Chroma Docs][4])
+4. ThePipe is designed to return cleaner, structured text suited to vector search; the scaffold includes an HTTP call that you can wire to the current extract endpoint described in their docs. ([The Pi][2])
+5. The LLM call uses OpenAI’s Python client, which can target OpenRouter by setting base_url and the chosen model, maintaining a single client surface for both providers. Provider API references confirm this usage. ([The Pi][5])
+
+Milestone checklist to progress from here
+
+1. Local test with one known PDF using the fallback extractor only, to verify ingestion and chat.
+2. Enable ThePipe with a key, validate chunk quality, and confirm page-level metadata appears in the citations.
+3. Add title and year to the stored metadata during ingestion by fetching the parent Zotero item and placing those fields into the meta_base map before upsert.
+4. Re-ingestion policy using Zotero’s last-modified version to avoid reprocessing unchanged items; this is supported by Zotero’s API and surfaced in PyZotero. ([Zotero][1])
+5. Once stable locally, move unchanged into Replit. Set all secrets in Replit’s Secrets manager and point CHROMA_PATH to a project directory. Chroma will load the existing embeddings on boot. ([Chroma Docs][4])
+
+If desired next, a compact front-end page can be provided that binds to these endpoints and presents three panels: Library Search, Selected for Ingestion, and Chat with citations.
+
+[1]: https://www.zotero.org/support/dev/web_api/v3/basics?utm_source=chatgpt.com "dev:web_api:v3:basics [Zotero Documentation]"
+[2]: https://thepi.pe/docs-python/extract?utm_source=chatgpt.com "Extract API – Nextra"
+[3]: https://pyzotero.readthedocs.io/?utm_source=chatgpt.com "Description — Pyzotero 1.6.16 documentation - Read the Docs"
+[4]: https://docs.trychroma.com/docs/run-chroma/persistent-client?utm_source=chatgpt.com "Persistent Client - Chroma Docs"
+[5]: https://thepi.pe/?utm_source=chatgpt.com "thepi.pe"
