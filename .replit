@@ -36,3 +36,7 @@ externalPort = 80
 [[ports]]
 localPort = 42991
 externalPort = 3000
+
+[deployment]
+deploymentTarget = "vm"
+run = ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "5000"]
